@@ -1,11 +1,21 @@
 package app.museprofiles;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
+import android.os.Message;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.DownloadListener;
+import android.webkit.PermissionRequest;
+import android.webkit.URLUtil;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -13,6 +23,14 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * One profile's browser screen. Each concrete subclass runs in its OWN
@@ -21,11 +39,26 @@ import android.widget.TextView;
  *
  * The user signs in manually inside this WebView. The app never reads,
  * exports, or transmits cookies or session data anywhere.
+ *
+ * v2 completeness fixes (patterns cross-checked against the MIT-licensed
+ * seekstars306/muse-launcher reference implementation):
+ *  - File chooser for the "+" attach button: FileChooserParams.createIntent()
+ *    builds an invalid MIME when accept mixes types/extensions (muse.ai asks
+ *    for images + .pdf/.docx/.md ...), so we normalize to one safe MIME and
+ *    parse ClipData as well as single results.
+ *  - onPermissionRequest bridges the page's mic/camera asks to Android
+ *    runtime permissions (voice input in the composer).
+ *  - Wide viewport + overview mode so the page fits the screen width.
+ *  - Popup windows are folded back into this profile's WebView.
+ *  - Downloads go through DownloadManager with this profile's cookies.
  */
 public abstract class BaseWebActivity extends Activity {
 
     public static final String EXTRA_LABEL = "label";
     private static final String HOME_URL = "https://muse.ai";
+
+    private static final int REQ_FILE_CHOOSER = 1001;
+    private static final int REQ_WEB_PERMISSIONS = 1002;
 
     // Current Chrome-for-Android UA, deliberately without the "; wv"
     // WebView marker so sites treat it as a regular Chrome browser.
@@ -37,6 +70,8 @@ public abstract class BaseWebActivity extends Activity {
     private static boolean sSuffixSet = false;
 
     private WebView webView;
+    private ValueCallback<Uri[]> fileCallback;
+    private PermissionRequest pendingPermissionRequest;
 
     /** Profile slot 0..9, unique per subclass/process. */
     protected abstract int getSlot();
@@ -100,12 +135,126 @@ public abstract class BaseWebActivity extends Activity {
         settings.setSupportZoom(true);
         settings.setBuiltInZoomControls(true);
         settings.setDisplayZoomControls(false);
+        // Fit the page to the screen width instead of overflowing sideways.
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(true);
+        // Voice notes / media play without an extra tap.
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        // Pages may ask for popup windows (menus, auth flows).
+        settings.setSupportMultipleWindows(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(true);
 
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(webView, true);
 
-        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+
+            @Override
+            public boolean onShowFileChooser(WebView view,
+                    ValueCallback<Uri[]> callback,
+                    FileChooserParams params) {
+                if (fileCallback != null) {
+                    fileCallback.onReceiveValue(null);
+                }
+                fileCallback = callback;
+                Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType(resolveChooserMimeType(
+                        params != null ? params.getAcceptTypes() : null));
+                if (params != null && params.getMode()
+                        == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                }
+                try {
+                    startActivityForResult(
+                            Intent.createChooser(intent, "Choose file"),
+                            REQ_FILE_CHOOSER);
+                } catch (Exception e) {
+                    fileCallback = null;
+                    return false;
+                }
+                return true;
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                List<String> needed = new ArrayList<>();
+                for (String resource : request.getResources()) {
+                    if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
+                            && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                                    != PackageManager.PERMISSION_GRANTED) {
+                        needed.add(Manifest.permission.RECORD_AUDIO);
+                    } else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
+                            && checkSelfPermission(Manifest.permission.CAMERA)
+                                    != PackageManager.PERMISSION_GRANTED) {
+                        needed.add(Manifest.permission.CAMERA);
+                    }
+                }
+                if (needed.isEmpty()) {
+                    request.grant(request.getResources());
+                } else {
+                    pendingPermissionRequest = request;
+                    requestPermissions(needed.toArray(new String[0]),
+                            REQ_WEB_PERMISSIONS);
+                }
+            }
+
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog,
+                    boolean isUserGesture, Message resultMsg) {
+                // Fold popups back into this profile's own WebView.
+                WebView popup = new WebView(BaseWebActivity.this);
+                popup.getSettings().setJavaScriptEnabled(true);
+                popup.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView v, String url) {
+                        if (webView != null) webView.loadUrl(url);
+                        v.destroy();
+                        return true;
+                    }
+                });
+                WebView.WebViewTransport transport =
+                        (WebView.WebViewTransport) resultMsg.obj;
+                transport.setWebView(popup);
+                resultMsg.sendToTarget();
+                return true;
+            }
+        });
+
+        webView.setDownloadListener(new DownloadListener() {
+            @Override
+            public void onDownloadStart(String url, String userAgent,
+                    String contentDisposition, String mimeType,
+                    long contentLength) {
+                try {
+                    String fileName = URLUtil.guessFileName(
+                            url, contentDisposition, mimeType);
+                    DownloadManager.Request request =
+                            new DownloadManager.Request(Uri.parse(url));
+                    request.setMimeType(mimeType);
+                    request.addRequestHeader("User-Agent", USER_AGENT);
+                    String cookie = CookieManager.getInstance().getCookie(url);
+                    if (cookie != null) {
+                        request.addRequestHeader("Cookie", cookie);
+                    }
+                    request.setTitle(fileName);
+                    request.setNotificationVisibility(
+                            DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                    request.setDestinationInExternalPublicDir(
+                            Environment.DIRECTORY_DOWNLOADS, fileName);
+                    DownloadManager dm = (DownloadManager)
+                            getSystemService(Context.DOWNLOAD_SERVICE);
+                    dm.enqueue(request);
+                    Toast.makeText(BaseWebActivity.this,
+                            "Downloading " + fileName, Toast.LENGTH_SHORT).show();
+                } catch (Exception e) {
+                    Toast.makeText(BaseWebActivity.this,
+                            "Download failed", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
@@ -136,6 +285,94 @@ public abstract class BaseWebActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_FILE_CHOOSER || fileCallback == null) return;
+        Uri[] results = null;
+        if (resultCode == RESULT_OK && data != null) {
+            if (data.getClipData() != null) {
+                int count = data.getClipData().getItemCount();
+                results = new Uri[count];
+                for (int i = 0; i < count; i++) {
+                    results[i] = data.getClipData().getItemAt(i).getUri();
+                }
+            } else if (data.getData() != null) {
+                results = new Uri[]{data.getData()};
+            }
+        }
+        fileCallback.onReceiveValue(results);
+        fileCallback = null;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode,
+            String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_WEB_PERMISSIONS
+                || pendingPermissionRequest == null) return;
+        List<String> granted = new ArrayList<>();
+        for (String resource : pendingPermissionRequest.getResources()) {
+            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
+                    && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                            == PackageManager.PERMISSION_GRANTED) {
+                granted.add(resource);
+            } else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
+                    && checkSelfPermission(Manifest.permission.CAMERA)
+                            == PackageManager.PERMISSION_GRANTED) {
+                granted.add(resource);
+            }
+        }
+        if (granted.isEmpty()) {
+            pendingPermissionRequest.deny();
+        } else {
+            pendingPermissionRequest.grant(
+                    granted.toArray(new String[0]));
+        }
+        pendingPermissionRequest = null;
+    }
+
+    /**
+     * Normalize a page's accept list to one MIME type every Android picker
+     * handles: all-image -> image/*, all-video -> video/*, all-audio ->
+     * audio/*, anything mixed or unknown -> the generic wildcard (so no
+     * wanted file is greyed out in the picker).
+     */
+    private static String resolveChooserMimeType(String[] acceptTypes) {
+        if (acceptTypes == null || acceptTypes.length == 0) return "*/*";
+        Set<String> imageExts = new HashSet<>(Arrays.asList(
+                ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp",
+                ".heic", ".heif", ".svg", ".avif"));
+        Set<String> videoExts = new HashSet<>(Arrays.asList(
+                ".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".3gp"));
+        Set<String> audioExts = new HashSet<>(Arrays.asList(
+                ".mp3", ".wav", ".m4a", ".ogg", ".aac", ".flac",
+                ".opus"));
+        List<String> tokens = new ArrayList<>();
+        for (String raw : acceptTypes) {
+            if (raw == null) continue;
+            for (String part : raw.split(",")) {
+                String t = part.trim().toLowerCase(Locale.ROOT);
+                if (!t.isEmpty()) tokens.add(t);
+            }
+        }
+        if (tokens.isEmpty()) return "*/*";
+        boolean allImage = true, allVideo = true, allAudio = true;
+        for (String t : tokens) {
+            if ("*/*".equals(t)) return "*/*";
+            boolean isImage = t.startsWith("image/") || imageExts.contains(t);
+            boolean isVideo = t.startsWith("video/") || videoExts.contains(t);
+            boolean isAudio = t.startsWith("audio/") || audioExts.contains(t);
+            if (!isImage) allImage = false;
+            if (!isVideo) allVideo = false;
+            if (!isAudio) allAudio = false;
+        }
+        if (allImage) return "image/*";
+        if (allVideo) return "video/*";
+        if (allAudio) return "audio/*";
+        return "*/*";
+    }
+
+    @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         if (webView != null) webView.saveState(outState);
@@ -157,6 +394,10 @@ public abstract class BaseWebActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (fileCallback != null) {
+            fileCallback.onReceiveValue(null);
+            fileCallback = null;
+        }
         if (webView != null) {
             ViewGroup parent = (ViewGroup) webView.getParent();
             if (parent != null) parent.removeView(webView);

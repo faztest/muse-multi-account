@@ -1,13 +1,22 @@
-# Muse Profiles
+# Muse Profiles (Android)
 
-A personal Android app that keeps up to 10 Muse accounts in fully isolated
-WebView profiles on one phone. Each profile has its own storage and login
-session (separate process + its own WebView data directory). You log in
-manually inside each profile; sessions stay on-device.
+A small multi-account container for [muse.ai](https://muse.ai): up to 10
+profiles, each running in its own Android process with its own WebView
+data directory, so cookies and storage are fully isolated per profile.
 
-The app contains no cookie/session extraction or export, no account pooling,
-no automatic rotation, and no analytics. Its only network traffic is the
-WebViews loading https://muse.ai.
+You sign in manually inside each profile. The app never reads, exports,
+or transmits cookies or session data anywhere — it is just a browser
+shell with separate jars per account.
 
-Builds run on GitHub Actions (`.github/workflows/build.yml`); each successful
-build publishes its debug APK to a GitHub release on this repo.
+Built automatically by GitHub Actions; the installable APK is attached
+to the latest release (`build-<n>`).
+
+## v2
+
+- File chooser fixed (the "+" attach button in Muse works, incl.
+  multi-select and mixed file types)
+- Page fits the screen width (wide viewport + overview mode)
+- Mic/camera permission bridge for voice input
+- Popup windows fold back into the same profile
+- Downloads via DownloadManager with the profile's cookies
+- Keyboard resizes the view instead of covering the composer
