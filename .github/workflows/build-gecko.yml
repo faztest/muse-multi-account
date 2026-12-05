@@ -1,0 +1,43 @@
+name: Build Gecko APK
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'gecko-app/**'
+      - '.github/workflows/build-gecko.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Download Gradle 8.9
+        run: |
+          curl -sL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q /tmp/gradle.zip -d /opt
+          echo "/opt/gradle-8.9/bin" >> "$GITHUB_PATH"
+
+      - name: Build Gecko release APK (unsigned)
+        working-directory: gecko-app
+        run: gradle assembleRelease --no-daemon --stacktrace -x lintVitalRelease
+
+      - name: Publish APK as release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp gecko-app/build/outputs/apk/release/*-release-unsigned.apk MuseProfiles-Gecko-v1.apk
+          gh release create "gecko-${{ github.run_number }}" MuseProfiles-Gecko-v1.apk \
+            --title "Gecko build ${{ github.run_number }}" \
+            --notes "Experimental GeckoView (Firefox engine) build of Muse Profiles. Separate app (app.museprofiles.gecko); installs alongside the WebView build."

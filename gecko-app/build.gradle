@@ -1,0 +1,40 @@
+plugins {
+    id 'com.android.application' version '8.5.2'
+}
+
+android {
+    namespace 'app.museprofiles.gecko'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'app.museprofiles.gecko'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0-gecko'
+        ndk {
+            // The user's phone is arm64; shipping one ABI keeps the
+            // GeckoView native libraries (~50 MB) from tripling the APK.
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // Firefox engine, embedded. Pinned to the Firefox 128 generation:
+    // storage isolation via GeckoSessionSettings.contextId (one
+    // container per profile slot) exists there, and its toolchain
+    // requirements match this project's proven AGP/Gradle versions.
+    implementation 'org.mozilla.geckoview:geckoview:128.0.20240725162350'
+}
