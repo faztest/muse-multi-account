@@ -37,7 +37,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp gecko-app/build/outputs/apk/release/*-release-unsigned.apk MuseProfiles-Gecko-v1.apk
-          gh release create "gecko-${{ github.run_number }}" MuseProfiles-Gecko-v1.apk \
+          cp gecko-app/build/outputs/apk/release/*-release-unsigned.apk MuseProfiles-Gecko-v3.apk
+          gh release create "gecko-${{ github.run_number }}" MuseProfiles-Gecko-v3.apk \
             --title "Gecko build ${{ github.run_number }}" \
             --notes "Experimental GeckoView (Firefox engine) build of Muse Profiles. Separate app (app.museprofiles.gecko); installs alongside the WebView build."

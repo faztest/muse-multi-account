@@ -47,6 +47,13 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         store = new ProfileStore(this);
         buildUi();
+        if (savedInstanceState == null) {
+            AppSettings appSettings = new AppSettings(this);
+            int last = appSettings.lastSlot();
+            if (appSettings.resumeLast() && last >= 0 && store.isUsed(last)) {
+                openProfile(last);
+            }
+        }
     }
 
     @Override
@@ -84,10 +91,28 @@ public class MainActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+
         Button add = new Button(this);
         add.setText("＋ Add profile");
         add.setOnClickListener(v -> onAddProfile());
-        root.addView(add);
+        actions.addView(add, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button projectsButton = new Button(this);
+        projectsButton.setText("Projects");
+        projectsButton.setOnClickListener(v ->
+                startActivity(new Intent(this, ProjectsActivity.class)));
+        actions.addView(projectsButton);
+
+        Button settingsButton = new Button(this);
+        settingsButton.setText("Settings");
+        settingsButton.setOnClickListener(v ->
+                startActivity(new Intent(this, SettingsActivity.class)));
+        actions.addView(settingsButton);
+
+        root.addView(actions);
 
         TextView engine = new TextView(this);
         engine.setText(engineText());
@@ -100,7 +125,7 @@ public class MainActivity extends Activity {
     }
 
     private String engineText() {
-        return "Engine: GeckoView (Firefox) — experimental build";
+        return "Engine: GeckoView (Firefox)";
     }
 
     private void refreshList() {
@@ -212,6 +237,7 @@ public class MainActivity extends Activity {
             case 8: cls = GeckoWebActivity8.class; break;
             default: cls = GeckoWebActivity9.class; break;
         }
+        new AppSettings(this).setLastSlot(slot);
         Intent intent = new Intent(this, cls);
         intent.putExtra(GeckoBaseWebActivity.EXTRA_LABEL, store.getLabel(slot));
         intent.putExtra(GeckoBaseWebActivity.EXTRA_ROLE, store.getRole(slot));

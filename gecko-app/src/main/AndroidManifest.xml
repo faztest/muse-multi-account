@@ -19,6 +19,18 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ProjectsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ProjectDetailActivity"
+            android:exported="false" />
+
         <!-- Gecko variant: ONE process, ONE GeckoRuntime. Profiles are
              GeckoSessions separated by contextId (Firefox-container
              style storage partitioning), not by process. -->

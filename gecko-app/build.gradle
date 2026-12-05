@@ -10,8 +10,8 @@ android {
         applicationId 'app.museprofiles.gecko'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0-gecko'
+        versionCode 3
+        versionName '3.0-gecko'
         ndk {
             // The user's phone is arm64; shipping one ABI keeps the
             // GeckoView native libraries (~50 MB) from tripling the APK.
