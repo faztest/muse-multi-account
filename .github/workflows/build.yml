@@ -33,7 +33,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/release/app-release-unsigned.apk MuseProfiles-v3.apk
-          gh release create "build-${{ github.run_number }}" MuseProfiles-v3.apk \
+          cp app/build/outputs/apk/release/app-release-unsigned.apk MuseProfiles-v4.apk
+          gh release create "build-${{ github.run_number }}" MuseProfiles-v4.apk \
             --title "Build ${{ github.run_number }}" \
             --notes "Automated debug build of Muse Profiles (installable APK)."

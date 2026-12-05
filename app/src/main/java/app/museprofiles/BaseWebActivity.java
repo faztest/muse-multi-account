@@ -64,6 +64,7 @@ import java.util.Set;
 public abstract class BaseWebActivity extends Activity {
 
     public static final String EXTRA_LABEL = "label";
+    public static final String EXTRA_ROLE = "role";
     private static final String HOME_URL = "https://muse.ai";
 
     private static final int REQ_FILE_CHOOSER = 1001;
@@ -103,6 +104,8 @@ public abstract class BaseWebActivity extends Activity {
 
         String label = getIntent().getStringExtra(EXTRA_LABEL);
         if (label == null) label = "Profile " + (getSlot() + 1);
+        String role = getIntent().getStringExtra(EXTRA_ROLE);
+        if (role != null && !role.isEmpty()) label = label + " · " + role;
 
         // --- Slim top strip: profile name + one Menu button ---
         LinearLayout root = new LinearLayout(this);
