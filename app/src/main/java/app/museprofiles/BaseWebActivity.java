@@ -6,11 +6,14 @@ import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Message;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.PermissionRequest;
@@ -22,6 +25,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -40,17 +44,22 @@ import java.util.Set;
  * The user signs in manually inside this WebView. The app never reads,
  * exports, or transmits cookies or session data anywhere.
  *
- * v2 completeness fixes (patterns cross-checked against the MIT-licensed
- * seekstars306/muse-launcher reference implementation):
- *  - File chooser for the "+" attach button: FileChooserParams.createIntent()
- *    builds an invalid MIME when accept mixes types/extensions (muse.ai asks
- *    for images + .pdf/.docx/.md ...), so we normalize to one safe MIME and
- *    parse ClipData as well as single results.
- *  - onPermissionRequest bridges the page's mic/camera asks to Android
- *    runtime permissions (voice input in the composer).
- *  - Wide viewport + overview mode so the page fits the screen width.
- *  - Popup windows are folded back into this profile's WebView.
- *  - Downloads go through DownloadManager with this profile's cookies.
+ * v3 changes:
+ *  - User agent: v1/v2 hardcoded a fake "Pixel 8 Pro / Chrome 131" UA.
+ *    Following the MIT-licensed seekstars306/muse-launcher reference, we
+ *    now take the device's REAL default WebView UA and only strip the
+ *    "; wv" and "Version/x.y" WebView markers, so muse.ai sees the true
+ *    device/Android/engine and serves the correct mobile shell (the fake
+ *    UA made the chat layout render wider than the screen and broke the
+ *    Chats drawer).
+ *  - Fullscreen: status/navigation bars hidden (immersive sticky), and
+ *    the app chrome is a slim top strip — profile name plus a single
+ *    Menu button (Reload / Home / Switch profile).
+ *  - onPageFinished normalizes the page viewport meta to device width.
+ *
+ * v2 completeness (kept): file chooser with normalized MIME + ClipData
+ * parsing, mic/camera permission bridge, popup folding, downloads via
+ * DownloadManager with this profile's cookies, wide viewport settings.
  */
 public abstract class BaseWebActivity extends Activity {
 
@@ -60,16 +69,11 @@ public abstract class BaseWebActivity extends Activity {
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_WEB_PERMISSIONS = 1002;
 
-    // Current Chrome-for-Android UA, deliberately without the "; wv"
-    // WebView marker so sites treat it as a regular Chrome browser.
-    private static final String USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 "
-            + "(KHTML, like Gecko) Chrome/131.0.6778.104 Mobile Safari/537.36";
-
     // Per-process guard: the suffix may only be set once per process.
     private static boolean sSuffixSet = false;
 
     private WebView webView;
+    private String userAgent;
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingPermissionRequest;
 
@@ -86,34 +90,39 @@ public abstract class BaseWebActivity extends Activity {
             sSuffixSet = true;
         }
 
+        // --- Fullscreen (immersive; system bars return on edge swipe) ---
+        getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
+                WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+
         String label = getIntent().getStringExtra(EXTRA_LABEL);
         if (label == null) label = "Profile " + (getSlot() + 1);
 
-        // --- Toolbar ---
+        // --- Slim top strip: profile name + one Menu button ---
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setPadding(dp(8), dp(4), dp(8), dp(4));
+        bar.setPadding(dp(10), dp(2), dp(4), dp(2));
 
         TextView title = new TextView(this);
         title.setText(label);
-        title.setTextSize(16);
+        title.setTextSize(13);
         bar.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button reload = new Button(this);
-        reload.setText("Reload");
-        reload.setOnClickListener(v -> {
-            if (webView != null) webView.reload();
-        });
-        bar.addView(reload);
-
-        Button switchProfile = new Button(this);
-        switchProfile.setText("Switch profile");
-        switchProfile.setOnClickListener(v -> finish());
-        bar.addView(switchProfile);
+        Button menuButton = new Button(this);
+        menuButton.setText("Menu");
+        menuButton.setTextSize(12);
+        menuButton.setOnClickListener(v -> showMenu(v));
+        bar.addView(menuButton);
 
         root.addView(bar);
 
@@ -127,7 +136,13 @@ public abstract class BaseWebActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
-        settings.setUserAgentString(USER_AGENT);
+        // Real device UA with only the WebView markers stripped.
+        String defaultUa = settings.getUserAgentString();
+        if (defaultUa != null) {
+            userAgent = defaultUa.replace("; wv", "")
+                    .replaceAll("\\s*Version/[\\d.]+", "");
+            settings.setUserAgentString(userAgent);
+        }
         settings.setAllowFileAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
         settings.setAllowUniversalAccessFromFileURLs(false);
@@ -135,12 +150,9 @@ public abstract class BaseWebActivity extends Activity {
         settings.setSupportZoom(true);
         settings.setBuiltInZoomControls(true);
         settings.setDisplayZoomControls(false);
-        // Fit the page to the screen width instead of overflowing sideways.
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
-        // Voice notes / media play without an extra tap.
         settings.setMediaPlaybackRequiresUserGesture(false);
-        // Pages may ask for popup windows (menus, auth flows).
         settings.setSupportMultipleWindows(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
 
@@ -224,7 +236,7 @@ public abstract class BaseWebActivity extends Activity {
 
         webView.setDownloadListener(new DownloadListener() {
             @Override
-            public void onDownloadStart(String url, String userAgent,
+            public void onDownloadStart(String url, String ua,
                     String contentDisposition, String mimeType,
                     long contentLength) {
                 try {
@@ -233,7 +245,9 @@ public abstract class BaseWebActivity extends Activity {
                     DownloadManager.Request request =
                             new DownloadManager.Request(Uri.parse(url));
                     request.setMimeType(mimeType);
-                    request.addRequestHeader("User-Agent", USER_AGENT);
+                    if (userAgent != null) {
+                        request.addRequestHeader("User-Agent", userAgent);
+                    }
                     String cookie = CookieManager.getInstance().getCookie(url);
                     if (cookie != null) {
                         request.addRequestHeader("Cookie", cookie);
@@ -275,6 +289,17 @@ public abstract class BaseWebActivity extends Activity {
                 }
                 return true;
             }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                // Pin the layout viewport to the real device width.
+                view.evaluateJavascript(
+                        "(function(){var m=document.querySelector("
+                        + "'meta[name=viewport]');if(m){m.setAttribute("
+                        + "'content','width=device-width, initial-scale=1');}})();",
+                        null);
+            }
         });
 
         if (savedInstanceState != null) {
@@ -282,6 +307,30 @@ public abstract class BaseWebActivity extends Activity {
         } else {
             webView.loadUrl(HOME_URL);
         }
+    }
+
+    private void showMenu(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add(0, 1, 0, "Reload");
+        menu.getMenu().add(0, 2, 1, "Home");
+        menu.getMenu().add(0, 3, 2, "Switch profile");
+        menu.setOnMenuItemClickListener(item -> {
+            if (webView == null) return true;
+            switch (item.getItemId()) {
+                case 1:
+                    webView.reload();
+                    return true;
+                case 2:
+                    webView.loadUrl(HOME_URL);
+                    return true;
+                case 3:
+                    finish();
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        menu.show();
     }
 
     @Override
@@ -390,6 +439,21 @@ public abstract class BaseWebActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (webView != null) webView.onResume();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Re-assert immersive fullscreen after dialogs/keyboard return.
+        if (hasFocus) {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        }
     }
 
     @Override
