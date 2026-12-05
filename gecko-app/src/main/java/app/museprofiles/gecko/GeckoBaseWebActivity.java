@@ -17,7 +17,7 @@ import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoSession;
 import org.mozilla.geckoview.GeckoSessionSettings;
 import org.mozilla.geckoview.GeckoView;
-import org.mozilla.geckoview.PermissionDelegate;
+import org.mozilla.geckoview.GeckoSession.PermissionDelegate;
 
 import java.util.ArrayDeque;
 import java.util.HashMap;
@@ -146,9 +146,12 @@ public abstract class GeckoBaseWebActivity extends Activity {
                 return GeckoResult.fromValue(child);
             }
         });
-        session.setHistoryDelegate((s, historyList) -> {
-            canGoBack = historyList.getCurrentIndex() > 0;
-            return null;
+        session.setHistoryDelegate(new GeckoSession.HistoryDelegate() {
+            @Override
+            public void onHistoryStateChange(GeckoSession s,
+                    GeckoSession.HistoryDelegate.HistoryList historyList) {
+                canGoBack = historyList.getCurrentIndex() > 0;
+            }
         });
         session.setPermissionDelegate(new PermissionDelegate() {
             @Override
